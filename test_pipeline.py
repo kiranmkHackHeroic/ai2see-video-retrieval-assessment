@@ -1,0 +1,54 @@
+import json
+from pathlib import Path
+from types import SimpleNamespace
+
+import cv2
+import numpy as np
+import torch
+import main
+
+
+class Batch(dict):
+    def to(self, device):
+        return self
+
+
+class Processor:
+    def __call__(self, images=None, text=None, **kwargs):
+        if images is not None:
+            return Batch(pixel_values=torch.tensor([[np.asarray(i).mean()] for i in images], dtype=torch.float32))
+        return Batch(input_ids=torch.tensor([[float(len(t))] for t in text]))
+
+
+class Encoder:
+    def __call__(self, **kwargs):
+        values = next(iter(kwargs.values()))
+        return SimpleNamespace(pooler_output=torch.cat([values, torch.ones_like(values)], dim=1))
+
+
+class Model:
+    vision_model = Encoder()
+    text_model = Encoder()
+    visual_projection = staticmethod(lambda x: x)
+    text_projection = staticmethod(lambda x: x)
+
+
+def test_end_to_end(tmp_path, monkeypatch):
+    monkeypatch.setattr(main, 'load_model', lambda *args: (Model(), Processor(), 'cpu'))
+    videos = tmp_path / 'videos'; videos.mkdir()
+    writer = cv2.VideoWriter(str(videos / 'arbitrary.avi'), cv2.VideoWriter_fourcc(*'MJPG'), 4.0, (32, 32))
+    assert writer.isOpened()
+    for i in range(12):
+        writer.write(np.full((32, 32, 3), i * 20, np.uint8))
+    writer.release()
+    index = tmp_path / 'idx'
+    main.index(SimpleNamespace(videos=str(videos), out=str(index), interval=1.0, batch_size=2, model=main.MODEL, revision=main.REVISION))
+    meta = json.loads((index / 'metadata.json').read_text())
+    assert [row['time_s'] for row in meta['frames']] == [0, 1, 2]
+    query = tmp_path / 'input.json'; query.write_text(json.dumps([{'id': 'custom', 'text': 'bright'}]))
+    result = tmp_path / 'output.json'
+    main.search(SimpleNamespace(index=str(index), queries=str(query), out=str(result)))
+    answer = json.loads(result.read_text())[0]
+    assert answer['id'] == 'custom' and answer['video_id'] == 'arbitrary'
+    assert answer['status'] == 'FOUND' and answer['time_s'] in [0, 1, 2]
+    assert -1 <= answer['score'] <= 1
