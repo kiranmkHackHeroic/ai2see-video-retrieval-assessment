@@ -1,5 +1,10 @@
 # Changelog
 
-## Stage 1 — draft
-- Added a CLIP frame index, cosine-similarity search, contact-sheet generator and a synthetic end-to-end pipeline test.
-- Real inference, evaluation and checkpoint submission remain pending.
+## Stage 2 experiment
+- Ran the frozen Stage 1 pipeline on the four clips and saved its 13 results and contact sheet before editing.
+- Added four overlapping crops per frame, combined with full-frame scores, and preserved baseline index compatibility.
+- Saved the comparison and crop results, documented observed misses and costs, and added a crop coverage test.
+
+## Stage 1
+- Added the initial CLIP frame index, search, contact sheet generator, and a synthetic pipeline test.
+- Submitted a partial checkpoint before pretrained weights became available.

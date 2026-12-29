@@ -47,6 +47,14 @@ def frames(path, interval):
         cap.release()
 
 
+def image_views(image):
+    """Whole image plus four overlapping crops for finer visual details."""
+    w, h = image.size
+    cw, ch = max(1, round(w * 0.65)), max(1, round(h * 0.65))
+    return [image] + [image.crop((x, y, x + cw, y + ch))
+                      for y in (0, h - ch) for x in (0, w - cw)]
+
+
 def index(args):
     start = time.perf_counter()
     model, processor, device = load_model(args.model, args.revision)
@@ -59,10 +67,10 @@ def index(args):
     def flush():
         if not batch:
             return
-        inputs = processor(images=batch, return_tensors='pt').to(device)
+        inputs = processor(images=[view for image in batch for view in image_views(image)], return_tensors='pt').to(device)
         with torch.inference_mode():
             features = model.visual_projection(model.vision_model(**inputs).pooler_output)
-            embeddings.append(unit(features).cpu().numpy())
+            embeddings.append(unit(features).cpu().numpy().reshape(len(batch), 5, -1))
         batch.clear()
     for path in paths:
         for timestamp, image in frames(path, args.interval):
@@ -77,7 +85,7 @@ def index(args):
     out.mkdir(parents=True, exist_ok=True)
     np.save(out / 'embeddings.npy', np.concatenate(embeddings).astype(np.float32), allow_pickle=False)
     metadata = {'model': args.model, 'revision': args.revision, 'device': device, 'interval_s': args.interval,
-                'frame_count': len(rows), 'indexing_seconds': round(time.perf_counter() - start, 3), 'frames': rows}
+                'views_per_frame': 5, 'frame_count': len(rows), 'indexing_seconds': round(time.perf_counter() - start, 3), 'frames': rows}
     (out / 'metadata.json').write_text(json.dumps(metadata, indent=2))
     print(json.dumps({k: v for k, v in metadata.items() if k != 'frames'}, indent=2))
     print('index_bytes:', sum(p.stat().st_size for p in out.iterdir() if p.is_file()))
@@ -87,7 +95,7 @@ def search(args):
     index_dir = Path(args.index)
     metadata = json.loads((index_dir / 'metadata.json').read_text())
     matrix = np.load(index_dir / 'embeddings.npy', allow_pickle=False)
-    if matrix.ndim != 2 or len(matrix) != len(metadata['frames']):
+    if matrix.ndim not in (2, 3) or len(matrix) != len(metadata['frames']):
         raise ValueError('Index embeddings and metadata do not match')
     queries = json.loads(Path(args.queries).read_text())
     if not isinstance(queries, list) or any(not isinstance(q, dict) or 'id' not in q or not isinstance(q.get('text'), str) for q in queries):
@@ -104,7 +112,11 @@ def search(args):
     encode()
     started = time.perf_counter()
     vectors = encode()
-    scores = vectors @ matrix.T
+    if matrix.ndim == 2:
+        scores = vectors @ matrix.T
+    else:
+        view_scores = np.einsum('qd,fvd->qfv', vectors, matrix)
+        scores = 0.5 * view_scores[:, :, 0] + 0.5 * view_scores[:, :, 1:].max(axis=2)
     elapsed = time.perf_counter() - started
     answers = []
     for query, score_row in zip(queries, scores):

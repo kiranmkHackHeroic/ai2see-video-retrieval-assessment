@@ -1,28 +1,18 @@
-# Semantic video retrieval — Stage 1
+# Semantic video retrieval
 
-**Status: implementation draft; real model inference and checkpoint submission are pending.** The current runtime could not download the CLIP model, so no real retrieval results or performance claims are included.
+A reproducible baseline and a Stage 2 experiment for searching locally supplied videos with natural language. The original clips and model weights are not committed. Dataset credits are in CREDIT.txt and CREDIT_STAGE2.txt.
 
-The baseline samples at one-second intervals (a speed/storage trade-off that can miss short events), encodes frames with OpenAI CLIP ViT-B/32, and stores normalized vectors and video IDs with times in a reusable disk index. Search embeds each input query, ranks every sampled frame by cosine similarity, and emits exactly one frame per query. Scores are similarities, not calibrated probabilities. Whole-frame CLIP does not reliably understand event order or tiny objects. OpenCV frame number / reported FPS gives clip-relative timestamps; variable-frame-rate clips may require a presentation-timestamp decoder for accurate timing.
+## Setup
 
-## Setup and use
-
-Python 3, dependencies in `requirements.txt`; first run needs access to Hugging Face to download `openai/clip-vit-base-patch32` at revision `3d74acf9a28c67741b2f4f2ea7635f0aaf6f0268`. Model weights are not included. Supply your own local video files and query JSON.
+Install Python 3 and dependencies: `python -m pip install -r requirements.txt`. The first model load needs access to Hugging Face for `openai/clip-vit-base-patch32` at revision `3d74acf9a28c67741b2f4f2ea7635f0aaf6f0268`. If the model files already exist locally, add `--model /path/to/model` to the index command; the path is stored in the index and must remain accessible during search. Supply your own video directory and queries JSON.
 
 ```sh
-python -m pip install -r requirements.txt
 python main.py index --videos videos --out index
-python main.py search --index index --queries queries.json --out answers.json
+python main.py search --index index --queries stage2_queries.json --out answers.json
 python contact_sheet.py --videos videos --answers answers.json --out contact_sheet.jpg
+python -m pytest -q test_pipeline.py
 ```
 
-Indexing reports device, count, elapsed seconds and index bytes. Search reports warm batch time and average per query, excluding model loading; batch amortization means this is not single-query latency. The index embeds model name and revision for consistent search. CUDA or Apple MPS is used if available, otherwise CPU. Optional `--interval` and `--batch-size` adjust indexing. Contact sheets contain derived stills; original footage must remain private.
+Input is a JSON list of objects with `id` and `text`; output has one ranked frame per query. Video IDs come from file stems. Results are saved separately from the on-disk index. The default interval is one second, adjustable via `--interval`, with `--batch-size` controlling frames per inference batch. The index and search work in separate processes. Timestamps are frame number / reported FPS, which can be inaccurate for variable-frame-rate video.
 
-## Verification and limitations
-
-`python -m pytest -q test_pipeline.py` tests persistence, sampling and output contract using a synthetic video and a mocked encoder. It does **not** test actual CLIP inference, retrieval quality, the real clips, GPU behavior or contact sheet content. Real-video answers, inspection, indexing and warm-query timings remain to be recorded before submission. Frames with small objects and queries involving before/after relations are expected failure cases and must be checked rather than assumed correct. No code is copied from the CLIP paper; implementation uses Hugging Face Transformers and OpenCV APIs. Dataset attribution is in CREDIT.txt.
-
-## Agent log
-
-- Instruction: build a reusable frame index and query interface without committing videos.
-- Check: a three-second generated AVI with a mocked encoder produced samples at 0, 1 and 2 seconds and a valid search result; pytest passed.
-- Decision: keep the storage and search implementation, but mark real retrieval and timing unverified because pretrained weights were unavailable in this runtime.
+Stage 2 encodes one full frame and four overlapping crops. Ranking is `0.5 * cosine(full, text) + 0.5 * max(cosine(crop, text))`; the score is not a calibrated probability. Cropping can surface detail but cannot guarantee object identity, relationships or event order. Models can return a best match even when no match exists. See [STAGE2_EXPERIMENT.md](STAGE2_EXPERIMENT.md) for measured comparison, failure analysis and costs. Both best-frame contact sheets and both answer sets are included. `baseline_main.py` preserves the submitted Stage 1 pipeline. To reproduce it, substitute that filename in the index and search commands and use a fresh index directory.
