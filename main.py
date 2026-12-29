@@ -2,6 +2,8 @@
 import argparse
 import json
 import time
+import re
+from collections import OrderedDict
 from pathlib import Path
 
 import cv2
@@ -98,41 +100,85 @@ def answer_for_score(query_id, frame, score, threshold):
     return {'id': query_id, 'status': 'FOUND', **frame, 'score': round(float(score), 6)}
 
 
+def parse_temporal(text):
+    """Return requested event, context event, and context order for common English forms."""
+    match = re.match(r"^\s*(after|before)\s+(.+?),\s*(?:show|find)?\s*(.+)$", text, re.I)
+    if match:
+        return match.group(3), match.group(2), match.group(1).lower()
+    match = re.match(r"^(.+?)\s+(after|before)\s+(.+)$", text, re.I)
+    if match:
+        return match.group(1), match.group(3), match.group(2).lower()
+    return text, None, None
+
+
+class SearchEngine:
+    def __init__(self, index_dir, cache_size=256):
+        root = Path(index_dir)
+        self.metadata = json.loads((root / 'metadata.json').read_text())
+        self.matrix = np.load(root / 'embeddings.npy', allow_pickle=False)
+        self.rows = self.metadata['frames']
+        if self.matrix.ndim not in (2, 3) or len(self.matrix) != len(self.rows):
+            raise ValueError('Index embeddings and metadata do not match')
+        self.model, self.processor, self.device = load_model(self.metadata['model'], self.metadata['revision'])
+        self.cache, self.cache_size = OrderedDict(), cache_size
+        self.groups = {}
+        for i, row in enumerate(self.rows):
+            self.groups.setdefault(row['video_id'], []).append(i)
+        for key in self.groups:
+            self.groups[key].sort(key=lambda i: self.rows[i]['time_s'])
+
+    def encode(self, text):
+        if text in self.cache:
+            self.cache.move_to_end(text)
+            return self.cache[text]
+        inputs = self.processor(text=[text], return_tensors='pt', padding=True, truncation=True).to(self.device)
+        with torch.inference_mode():
+            features = self.model.text_projection(self.model.text_model(**inputs).pooler_output)
+            vector = unit(features).cpu().numpy()[0]
+        if self.cache_size:
+            self.cache[text] = vector
+            if len(self.cache) > self.cache_size:
+                self.cache.popitem(last=False)
+        return vector
+
+    def score(self, text):
+        vector = self.encode(text)
+        if self.matrix.ndim == 2:
+            return self.matrix @ vector
+        scores = np.einsum('fvd,d->fv', self.matrix, vector)
+        return 0.5 * scores[:, 0] + 0.5 * scores[:, 1:].max(axis=1)
+
+    def query(self, query, threshold=0.25):
+        target, context, order = parse_temporal(query['text'])
+        target_scores = self.score(target)
+        if context:
+            context_scores = self.score(context)
+            target_scores = temporal_scores(target_scores, context_scores, self.rows, self.groups, order)
+        best = int(np.argmax(target_scores))
+        return answer_for_score(query['id'], self.rows[best], float(target_scores[best]), threshold)
+
+
+def temporal_scores(target, context, rows, groups, order):
+    """Combine target with best earlier/later context in the same video; strict time order."""
+    result = np.full(len(rows), -np.inf, dtype=np.float32)
+    for indices in groups.values():
+        for pos, idx in enumerate(indices):
+            t = rows[idx]['time_s']
+            candidates = [j for j in indices if (rows[j]['time_s'] < t if order == 'after' else rows[j]['time_s'] > t)]
+            if candidates:
+                result[idx] = 0.65 * target[idx] + 0.35 * float(np.max(context[candidates]))
+    return result
+
+
 def search(args):
-    index_dir = Path(args.index)
-    metadata = json.loads((index_dir / 'metadata.json').read_text())
-    matrix = np.load(index_dir / 'embeddings.npy', allow_pickle=False)
-    if matrix.ndim not in (2, 3) or len(matrix) != len(metadata['frames']):
-        raise ValueError('Index embeddings and metadata do not match')
     queries = json.loads(Path(args.queries).read_text())
     if not isinstance(queries, list) or any(not isinstance(q, dict) or 'id' not in q or not isinstance(q.get('text'), str) for q in queries):
         raise ValueError('Queries must be an array of objects with id and text')
     if not queries:
-        Path(args.out).write_text('[]\n')
-        return
-    model, processor, device = load_model(metadata['model'], metadata['revision'])
-    inputs = processor(text=[q['text'] for q in queries], return_tensors='pt', padding=True, truncation=True).to(device)
-    # One warmup followed by a measured query batch, excluding model load.
-    def encode():
-        with torch.inference_mode():
-            return unit(model.text_projection(model.text_model(**inputs).pooler_output)).cpu().numpy()
-    encode()
-    started = time.perf_counter()
-    vectors = encode()
-    if matrix.ndim == 2:
-        scores = vectors @ matrix.T
-    else:
-        view_scores = np.einsum('qd,fvd->qfv', vectors, matrix)
-        scores = 0.5 * view_scores[:, :, 0] + 0.5 * view_scores[:, :, 1:].max(axis=2)
-    elapsed = time.perf_counter() - started
-    answers = []
-    for query, score_row in zip(queries, scores):
-        best = int(np.argmax(score_row))
-        frame = metadata['frames'][best]
-        answers.append(answer_for_score(query['id'], frame, float(score_row[best]), args.min_score))
+        Path(args.out).write_text('[]\n'); return
+    engine = SearchEngine(args.index)
+    answers = [engine.query(q, args.min_score) for q in queries]
     Path(args.out).write_text(json.dumps(answers, indent=2) + '\n')
-    print(f'warm_batch_seconds={elapsed:.6f} warm_seconds_per_query={elapsed / len(queries):.6f}')
-
 
 def main():
     parser = argparse.ArgumentParser()

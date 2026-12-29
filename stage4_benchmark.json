@@ -1,0 +1,16 @@
+{
+  "no_cache": {
+    "cold_first_query_s": 0.8695074999995995,
+    "warm_median_ms": 17.367666499012557,
+    "warm_p95_ms": 36.076523249721504,
+    "samples": 72,
+    "cache_size": 0
+  },
+  "lru_cache_256": {
+    "cold_first_query_s": 0.5370996669989836,
+    "warm_median_ms": 0.12599999990925426,
+    "warm_p95_ms": 1.5655828505259706,
+    "samples": 72,
+    "cache_size": 256
+  }
+}

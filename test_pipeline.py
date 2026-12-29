@@ -67,3 +67,15 @@ def test_threshold_preserves_id_and_uses_strict_boundary():
     frame = {'video_id': 'clip', 'time_s': 3.0}
     assert main.answer_for_score('x', frame, 0.249, 0.25) == {'id': 'x', 'status': 'NOT_FOUND'}
     assert main.answer_for_score('y', frame, 0.25, 0.25)['status'] == 'FOUND'
+
+
+def test_temporal_order_and_video_isolation():
+    rows = [{'video_id':'a','time_s':0}, {'video_id':'a','time_s':1},
+            {'video_id':'b','time_s':0}, {'video_id':'b','time_s':1}]
+    groups = {'a':[0,1], 'b':[2,3]}
+    target = np.array([0.9, 0.8, 0.9, 0.1])
+    context = np.array([0.1, 0.9, 0.8, 0.1])
+    after = main.temporal_scores(target, context, rows, groups, 'after')
+    assert np.isneginf(after[0]) and np.isneginf(after[2])
+    assert abs(after[1] - (0.65 * 0.8 + 0.35 * 0.1)) < 1e-6
+    assert main.parse_temporal('After opening, show a door closed') == ('a door closed', 'opening', 'after')

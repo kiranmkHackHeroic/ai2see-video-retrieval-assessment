@@ -1,5 +1,9 @@
 # Changelog
 
+## Stage 4 experiment
+- Added a simple same-video before/after scoring heuristic and bounded text embedding cache.
+- Benchmarked cached and uncached individual searches on the same 24 queries, and recorded temporal failures and reproducible outputs.
+
 ## Stage 3 experiment
 - Saved Stage 2 rankings for all 20 queries, added a configurable rejection threshold, tested it and documented provisional calibration and held-out outcomes.
 
