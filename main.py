@@ -91,6 +91,13 @@ def index(args):
     print('index_bytes:', sum(p.stat().st_size for p in out.iterdir() if p.is_file()))
 
 
+def answer_for_score(query_id, frame, score, threshold):
+    """Reject only when the best score is strictly below the threshold."""
+    if score < threshold:
+        return {'id': query_id, 'status': 'NOT_FOUND'}
+    return {'id': query_id, 'status': 'FOUND', **frame, 'score': round(float(score), 6)}
+
+
 def search(args):
     index_dir = Path(args.index)
     metadata = json.loads((index_dir / 'metadata.json').read_text())
@@ -122,7 +129,7 @@ def search(args):
     for query, score_row in zip(queries, scores):
         best = int(np.argmax(score_row))
         frame = metadata['frames'][best]
-        answers.append({'id': query['id'], 'status': 'FOUND', **frame, 'score': round(float(score_row[best]), 6)})
+        answers.append(answer_for_score(query['id'], frame, float(score_row[best]), args.min_score))
     Path(args.out).write_text(json.dumps(answers, indent=2) + '\n')
     print(f'warm_batch_seconds={elapsed:.6f} warm_seconds_per_query={elapsed / len(queries):.6f}')
 
@@ -137,6 +144,7 @@ def main():
     p.set_defaults(func=index)
     p = sub.add_parser('search')
     p.add_argument('--index', required=True); p.add_argument('--queries', required=True); p.add_argument('--out', required=True)
+    p.add_argument('--min-score', type=float, default=0.25, help='reject best score below this value')
     p.set_defaults(func=search)
     args = parser.parse_args()
     if args.command == 'index' and (args.interval <= 0 or args.batch_size <= 0):

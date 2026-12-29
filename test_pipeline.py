@@ -47,7 +47,7 @@ def test_end_to_end(tmp_path, monkeypatch):
     assert [row['time_s'] for row in meta['frames']] == [0, 1, 2]
     query = tmp_path / 'input.json'; query.write_text(json.dumps([{'id': 'custom', 'text': 'bright'}]))
     result = tmp_path / 'output.json'
-    main.search(SimpleNamespace(index=str(index), queries=str(query), out=str(result)))
+    main.search(SimpleNamespace(index=str(index), queries=str(query), out=str(result), min_score=-1.0))
     answer = json.loads(result.read_text())[0]
     assert answer['id'] == 'custom' and answer['video_id'] == 'arbitrary'
     assert answer['status'] == 'FOUND' and answer['time_s'] in [0, 1, 2]
@@ -61,3 +61,9 @@ def test_crop_views_cover_edges_and_keep_full_frame():
     views = main.image_views(image)
     assert len(views) == 5 and views[0].size == (100, 80)
     assert views[-1].getpixel((views[-1].width - 1, views[-1].height - 1)) == (255, 0, 0)
+
+
+def test_threshold_preserves_id_and_uses_strict_boundary():
+    frame = {'video_id': 'clip', 'time_s': 3.0}
+    assert main.answer_for_score('x', frame, 0.249, 0.25) == {'id': 'x', 'status': 'NOT_FOUND'}
+    assert main.answer_for_score('y', frame, 0.25, 0.25)['status'] == 'FOUND'

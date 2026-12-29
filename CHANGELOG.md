@@ -1,5 +1,8 @@
 # Changelog
 
+## Stage 3 experiment
+- Saved Stage 2 rankings for all 20 queries, added a configurable rejection threshold, tested it and documented provisional calibration and held-out outcomes.
+
 ## Stage 2 experiment
 - Ran the frozen Stage 1 pipeline on the four clips and saved its 13 results and contact sheet before editing.
 - Added four overlapping crops per frame, combined with full-frame scores, and preserved baseline index compatibility.
